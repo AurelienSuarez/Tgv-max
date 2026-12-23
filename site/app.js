@@ -15,9 +15,9 @@ const PAGE = 15;
 const state = {
   from: null, to: null, date: null, retDate: null, rt: false, tab: 'trajets',
   shown: { a: PAGE, r: PAGE }, onlyNew: false, calPick: 'a',
-  exploreFilter: '', exploreDir: 'from', exploreLegs: 1, trip: 'a0',
+  exploreFilter: '', exploreDir: 'from', exploreLegs: 1,
   sort: 'dep', after: 0, before: 0, noNight: false,
-  friAfter: 15 * 60, weekend: 0, weekendOpen: {},
+  friAfter: 15 * 60, weekendOpen: {},
 };
 let lastWeekends = [];
 let meta, stations, axes, places, dates, worker, map;
@@ -188,14 +188,12 @@ function addDays(d, n) {
 function setDate(d) {
   state.date = d;
   if (!state.retDate || state.retDate < d) state.retDate = dates.includes(addDays(d, 2)) ? addDays(d, 2) : dates[dates.length - 1];
-  state.trip = 'a0';
   state.shown = { a: PAGE, r: PAGE };
   renderDates();
 }
 
 function setRetDate(d) {
   state.retDate = d;
-  state.trip = 'a0';
   state.shown.r = PAGE;
   renderDates();
 }
@@ -209,7 +207,7 @@ function stationName(i) {
   return stations[i].name;
 }
 
-function journeyCard(j, key) {
+function journeyCard(j) {
   const n = j.legs.length;
   const nextDay = Math.floor(j.arr / DAY);
   const chips = [];
@@ -239,7 +237,7 @@ function journeyCard(j, key) {
     </li>`);
   });
 
-  return `<article class="trip${key === state.trip ? ' selected' : ''}" data-j="${key}" tabindex="0" aria-label="Trajet de ${fmtTime(j.dep)}, voir sur la carte">
+  return `<article class="trip">
     <header class="trip-head">
       <div class="times"><span>${fmtTime(j.dep)}</span><span class="arrow">→</span><span>${fmtTime(j.arr % DAY)}${nextDay ? `<sup>+${nextDay}</sup>` : ''}</span></div>
       <div class="trip-meta">${fmtDuration(j.arr - j.dep)}</div>
@@ -263,23 +261,6 @@ function needPlaces(view) {
 
 function placeOf(i) {
   return places.find((p) => p.key === stations[i].id);
-}
-
-function tripByKey(key) {
-  return lastTrips[key[0]] && lastTrips[key[0]][Number(key.slice(1))];
-}
-
-function drawTripMap() {
-  const j = tripByKey(state.trip) || lastTrips.a[0] || lastTrips.r[0];
-  if (!j) { map.draw({ items: [], legs: [], focus: [...state.from.ids.slice(0, 1), ...state.to.ids.slice(0, 1)] }); return; }
-  const legs = [];
-  const items = [];
-  j.legs.forEach((l, k) => {
-    if (k > 0 && l.stationChange) legs.push([j.legs[k - 1].to, l.from, 'walk']);
-    legs.push([l.from, l.to, 'leg']);
-    if (k > 0) items.push({ station: l.from, weight: 1, info: `Changement à ${fmtTime(l.dep)}` });
-  });
-  map.draw({ items, legs, focus: [j.legs[0].from, j.legs[j.legs.length - 1].to] });
 }
 
 async function searchSide(side) {
@@ -307,16 +288,28 @@ function applyFilters(js) {
   return out.sort((a, b) => key(a) - key(b) || a.dep - b.dep);
 }
 
+const hhmm = (m) => (m ? `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` : '');
+const parseHhmm = (v) => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(v || '');
+  return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
+};
+
+// A free time field (any minute, e.g. 16:30). Empty = any time.
+function timeField(id, label, value, clearable = true) {
+  return `<label class="mini time"><span>${label}</span><span class="time-box">
+    <input type="time" id="${id}" value="${hhmm(value)}" step="300">
+    ${clearable ? `<button type="button" class="clear" data-clear="${id}" aria-label="Effacer : ${label.toLowerCase()} à toute heure"${value ? '' : ' hidden'}>×</button>` : ''}
+  </span></label>`;
+}
+
 function filterBar(anyNew) {
   const opt = (v, label, cur) => `<option value="${v}"${String(v) === String(cur) ? ' selected' : ''}>${label}</option>`;
-  const hours = [0, 6, 9, 12, 15, 17, 19].map((h) => opt(h * 60, h ? `après ${h}h` : 'à toute heure', state.after)).join('');
-  const arrive = [0, 12, 15, 18, 21, 24].map((h) => opt(h * 60, h ? (h === 24 ? 'avant minuit' : `avant ${h}h`) : 'à toute heure', state.before)).join('');
   return `<div class="filters" role="group" aria-label="Trier et filtrer">
     <label class="mini"><span>Trier par</span><select id="f-sort">
       ${opt('dep', 'heure de départ', state.sort)}${opt('arr', "heure d'arrivée", state.sort)}${opt('dur', 'durée', state.sort)}${opt('legs', 'nombre de billets', state.sort)}
     </select></label>
-    <label class="mini"><span>Partir</span><select id="f-after">${hours}</select></label>
-    <label class="mini"><span>Arriver</span><select id="f-before">${arrive}</select></label>
+    ${timeField('f-after', 'Partir après', state.after)}
+    ${timeField('f-before', 'Arriver avant', state.before)}
     <label class="check"><input type="checkbox" id="f-nonight"${state.noNight ? ' checked' : ''}> Sans train de nuit</label>
     ${anyNew || state.onlyNew ? `<button type="button" class="toggle" data-onlynew aria-pressed="${state.onlyNew}">Nouvelles places seulement</button>` : ''}
   </div>`;
@@ -340,7 +333,7 @@ function sectionHtml(side, js) {
   const filtered = shownList.length !== js.length ? ` · ${shownList.length} avec tes filtres` : '';
   const summary = `<p class="summary"><strong>${plural(js.length, 'trajet')}</strong> ${esc(a.label)} → ${esc(b.label)}${state.rt ? '' : ` le ${esc(day)}`} · ${direct} direct${direct > 1 ? 's' : ''}, ${js.length - direct} en plusieurs billets${fresh ? ` · <b class="new-txt">${plural(fresh, 'nouveau', 'nouveaux')}</b>` : ''}${filtered}</p>`;
   const limit = state.shown[side];
-  const cards = shownList.slice(0, limit).map((j) => journeyCard(j, `${side}${js.indexOf(j)}`)).join('');
+  const cards = shownList.slice(0, limit).map((j) => journeyCard(j)).join('');
   const more = shownList.length > limit ? `<button type="button" class="btn ghost more" data-more="${side}">Afficher ${Math.min(PAGE, shownList.length - limit)} trajets de plus</button>` : '';
   const none = !shownList.length ? `<div class="empty">${state.onlyNew ? 'Pas de nouvelle place depuis hier avec ces filtres.' : 'Aucun trajet ne correspond aux filtres.'}</div>` : '';
   return `<section class="leg-block">${title}${summary}${cards}${none}${more}</section>`;
@@ -361,10 +354,16 @@ async function showTrips() {
   }
   if (token !== showTrips.token) return;
   lastTrips = { a, r };
-  if (!tripByKey(state.trip)) state.trip = a.length ? 'a0' : 'r0';
-  drawTripMap();
   const anyNew = [...a, ...r].some((j) => j.isNew);
-  view.innerHTML = filterBar(anyNew) + sectionHtml('a', a) + (state.rt ? sectionHtml('r', r) : '');
+  view.innerHTML = filterBar(anyNew) + '<div id="results"></div>';
+  renderTrips();
+}
+
+// Re-render the results only (filters stay in place, so a time field keeps focus).
+function renderTrips() {
+  const box = $('#results');
+  if (!box) return;
+  box.innerHTML = sectionHtml('a', lastTrips.a) + (state.rt ? sectionHtml('r', lastTrips.r) : '');
 }
 showTrips.token = 0;
 
@@ -467,73 +466,57 @@ async function showExplore() {
       <button type="button" class="btn ghost" data-pick="${r.station}">Trajets</button></li>`).join('')}</ul>`;
 }
 
-function shortDay(d) {
-  return fmtDate(d, { weekday: 'short', day: 'numeric' }).replace('.', '');
-}
-
-function drawWeekendMap() {
-  const w = lastWeekends[state.weekend];
-  if (!w) { map.draw({ items: [], legs: [], focus: state.from.ids }); return; }
-  const via = state.from.ids[0];
-  map.draw({
-    focus: state.from.ids,
-    focusLabel: state.from.city ? state.from.label : null,
-    items: w.items.map((it) => ({ station: it.station, weight: it.score, info: weekendInfo(w, it, ' · '), trips: true })),
-    legs: w.items.map((it) => [via, it.station, 'from']),
-  });
-}
-
-function weekendInfo(w, it, sep = '<br>') {
+// One short line per destination: the dates are already in the week-end title.
+function weekendInfo(it) {
   const outs = [];
-  if (it.fri) outs.push(`${shortDay(w.fri)} dès ${fmtTime(it.fri.first)} (${it.fri.count})`);
-  if (it.sat) outs.push(`${shortDay(w.sat)} dès ${fmtTime(it.sat.first)} (${it.sat.count})`);
-  return `Aller : ${outs.join(', ')}${sep}Retour : ${shortDay(w.sun)} jusqu'à ${fmtTime(it.ret.last)} (${it.ret.count})`;
+  if (it.fri) outs.push(`ven. dès ${fmtTime(it.fri.first)}`);
+  if (it.sat) outs.push(`sam. dès ${fmtTime(it.sat.first)}`);
+  return `Aller ${outs.join(' ou ')} · retour jusqu'à ${fmtTime(it.ret.last)}`;
 }
 
 async function showWeekends() {
   const legs = state.exploreLegs;
-  const opt = (v, label) => `<option value="${v}"${v === state.friAfter ? ' selected' : ''}>${label}</option>`;
-  const controls = `<div class="seg small" role="radiogroup" aria-label="Correspondances">
-      <button type="button" role="radio" data-legs="1" aria-checked="${legs === 1}">Trains directs</button>
-      <button type="button" role="radio" data-legs="2" aria-checked="${legs === 2}">Avec correspondance</button>
-    </div>
-    <div class="filters"><label class="mini"><span>Le vendredi, partir</span><select id="f-friafter">
-      ${opt(12 * 60, 'après 12h')}${opt(15 * 60, 'après 15h')}${opt(17 * 60, 'après 17h')}${opt(19 * 60, 'après 19h')}
-    </select></label></div>`;
   if (!state.from) {
     $('#view').innerHTML = '<div class="empty"><strong>Choisis une gare de départ</strong>Les week-ends sont calculés au départ de cette gare.</div>';
     return;
   }
-  const view = $('#view');
-  view.innerHTML = controls + '<p class="loading">Recherche des week-ends possibles…</p>';
+  $('#view').innerHTML = `<div class="seg small" role="radiogroup" aria-label="Correspondances">
+      <button type="button" role="radio" data-legs="1" aria-checked="${legs === 1}">Trains directs</button>
+      <button type="button" role="radio" data-legs="2" aria-checked="${legs === 2}">Avec correspondance</button>
+    </div>
+    <div class="filters">${timeField('f-friafter', 'Le vendredi, partir après', state.friAfter, false)}</div>
+    <p class="summary">Aller gratuit le vendredi ou le samedi, retour gratuit le dimanche, au départ de ${esc(state.from.label)}.</p>
+    <div id="wk-results"></div>`;
+  return loadWeekends();
+}
+
+async function loadWeekends() {
+  const box = $('#wk-results');
+  if (!box) return;
+  box.innerHTML = '<p class="loading">Recherche des week-ends possibles…</p>';
   const token = ++showTrips.token;
-  const q = { ...query(), maxLegs: legs, today: todayParis(), from: nowMinutesParis() };
+  const q = { ...query(), maxLegs: state.exploreLegs, today: todayParis(), from: nowMinutesParis() };
   lastWeekends = await call('weekends', { origins: state.from.ids, query: q, friAfter: state.friAfter });
   if (token !== showTrips.token) return;
-  if (state.weekend >= lastWeekends.length) state.weekend = 0;
-  drawWeekendMap();
   if (!lastWeekends.length) {
-    view.innerHTML = controls + '<div class="empty"><strong>Aucun week-end dans les 30 prochains jours.</strong></div>';
+    box.innerHTML = '<div class="empty"><strong>Aucun week-end dans les 30 prochains jours.</strong></div>';
     return;
   }
-  const blocks = lastWeekends.map((w, wi) => {
+  box.innerHTML = lastWeekends.map((w, wi) => {
     const start = w.fri || w.sat;
-    const title = `Week-end du ${fmtDate(start, { weekday: 'long', day: 'numeric' })} au ${fmtDate(w.sun, { weekday: 'long', day: 'numeric', month: 'long' })}`;
+    const title = `Du ${fmtDate(start, { weekday: 'long', day: 'numeric' })} au ${fmtDate(w.sun, { weekday: 'long', day: 'numeric', month: 'long' })}`;
     const open = state.weekendOpen[w.sun];
     const list = open ? w.items : w.items.slice(0, 8);
     const items = list.map((it) => `<li><span class="name">${esc(stationName(it.station))}${(it.fri && it.fri.fresh) || (it.sat && it.sat.fresh) || it.ret.fresh ? ' <span class="chip new">Nouveau</span>' : ''}</span>
-        <span class="info">${weekendInfo(w, it)}</span>
+        <span class="info">${weekendInfo(it)}</span>
         <button type="button" class="btn ghost" data-wk="${wi}" data-st="${it.station}">Voir</button></li>`).join('');
     const more = w.items.length > 8 && !open ? `<button type="button" class="btn ghost more" data-wkopen="${w.sun}">Voir les ${w.items.length} destinations</button>` : '';
-    return `<section class="wk${wi === state.weekend ? ' selected' : ''}">
-      <button type="button" class="wk-head" data-wksel="${wi}" aria-pressed="${wi === state.weekend}">
-        <span class="wk-title">${esc(title)}</span>
-        <span class="wk-count">${w.items.length ? plural(w.items.length, 'destination') : 'aucune destination'} aller + retour gratuits</span>
-      </button>
+    return `<section class="wk">
+      <h2 class="wk-head"><span class="wk-title">${esc(title)}</span>
+        <span class="wk-count">${w.items.length ? plural(w.items.length, 'destination') : 'aucune destination'}</span></h2>
       ${w.items.length ? `<ul class="dest-list">${items}</ul>${more}` : '<p class="summary">Pas de combinaison aller + retour gratuite ce week-end.</p>'}
     </section>`;
   }).join('');
-  view.innerHTML = controls + `<p class="summary">Destinations où tu peux partir <strong>gratuitement</strong> le vendredi ou le samedi <strong>et</strong> revenir gratuitement le dimanche, au départ de ${esc(state.from.label)}. Touche un week-end pour le voir sur la carte.</p>` + blocks;
 }
 
 function openWeekendTrip(wi, station) {
@@ -560,10 +543,6 @@ function mapAction(act, i) {
   if (act === 'from') { state.from = p; $('#from').value = p.label; }
   else if (act === 'to') { state.to = p; $('#to').value = p.label; }
   else if (act === 'trips') {
-    if (state.tab === 'weekends') {
-      const w = lastWeekends[state.weekend];
-      if (w && w.items.some((x) => x.station === i)) { openWeekendTrip(state.weekend, i); return; }
-    }
     if (state.tab === 'depart' && state.exploreDir === 'to') { state.from = p; $('#from').value = p.label; }
     else { state.to = p; $('#to').value = p.label; }
     if (state.tab === 'depart') {
@@ -571,22 +550,13 @@ function mapAction(act, i) {
     }
     setTab('trajets');
   }
-  state.trip = 'a0';
   state.shown = { a: PAGE, r: PAGE };
   refresh();
 }
 
-function selectTrip(key) {
-  state.trip = key;
-  document.querySelectorAll('.trip[data-j]').forEach((c) => c.classList.toggle('selected', c.dataset.j === key));
-  drawTripMap();
-  const m = $('#map');
-  if (m.getBoundingClientRect().bottom < 60) m.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-
 function refresh() {
   persist();
-  $('#map').hidden = state.tab === 'calendrier';
+  $('#map').hidden = state.tab === 'calendrier' || state.tab === 'weekends' || (state.tab === 'trajets' && !!state.from && !!state.to);
   if (state.tab === 'calendrier') return showCalendar();
   if (state.tab === 'depart') return showExplore();
   if (state.tab === 'weekends') return showWeekends();
@@ -631,7 +601,8 @@ function restore() {
   if (saved.dir === 'to') state.exploreDir = 'to';
   if (saved.legs === 2) state.exploreLegs = 2;
   if (['dep', 'arr', 'dur', 'legs'].includes(saved.sort)) state.sort = saved.sort;
-  for (const k of ['after', 'before', 'friAfter']) if (Number.isFinite(saved[k])) state[k] = saved[k];
+  for (const k of ['after', 'before', 'friAfter']) if (Number.isFinite(saved[k]) && saved[k] < DAY) state[k] = saved[k];
+  if (!state.friAfter) state.friAfter = 15 * 60;
   state.noNight = !!saved.noNight;
   for (const k of ['maxLegs', 'minChange', 'maxWait']) {
     if (saved[k] && [...$(`#${k}`).options].some((o) => o.value === saved[k])) $(`#${k}`).value = saved[k];
@@ -707,7 +678,7 @@ async function main() {
   renderDates();
   setTab(state.tab);
 
-  const resetAndRefresh = () => { state.shown = { a: PAGE, r: PAGE }; state.trip = 'a0'; refresh(); };
+  const resetAndRefresh = () => { state.shown = { a: PAGE, r: PAGE }; refresh(); };
   combobox($('#from'), $('#from-list'), (p) => { state.from = p; resetAndRefresh(); });
   combobox($('#to'), $('#to-list'), (p) => { state.to = p; resetAndRefresh(); });
   $('#swap').addEventListener('click', () => {
@@ -740,8 +711,9 @@ async function main() {
   $('#view').addEventListener('click', (e) => {
     const t = e.target;
     const more = t.closest('[data-more]');
-    if (more) { state.shown[more.dataset.more] += PAGE; showTrips(); return; }
-    if (t.closest('[data-onlynew]')) { state.onlyNew = !state.onlyNew; showTrips(); return; }
+    if (more) { state.shown[more.dataset.more] += PAGE; renderTrips(); return; }
+    const onlyNew = t.closest('[data-onlynew]');
+    if (onlyNew) { state.onlyNew = !state.onlyNew; onlyNew.setAttribute('aria-pressed', String(state.onlyNew)); renderTrips(); return; }
     const go = t.closest('[data-goto]');
     if (go) { setTab(go.dataset.goto); refresh(); return; }
     const calPick = t.closest('[data-calpick]');
@@ -763,34 +735,36 @@ async function main() {
     if (legsBtn) { state.exploreLegs = Number(legsBtn.dataset.legs); refresh(); return; }
     const wk = t.closest('[data-wk]');
     if (wk) { openWeekendTrip(Number(wk.dataset.wk), Number(wk.dataset.st)); return; }
-    const wkSel = t.closest('[data-wksel]');
-    if (wkSel) {
-      state.weekend = Number(wkSel.dataset.wksel);
-      document.querySelectorAll('.wk').forEach((el, i) => el.classList.toggle('selected', i === state.weekend));
-      document.querySelectorAll('[data-wksel]').forEach((el, i) => el.setAttribute('aria-pressed', String(i === state.weekend)));
-      drawWeekendMap();
-      $('#map').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const clear = t.closest('[data-clear]');
+    if (clear) {
+      const input = $(`#${clear.dataset.clear}`);
+      input.value = '';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
       return;
     }
     const wkOpen = t.closest('[data-wkopen]');
-    if (wkOpen) { state.weekendOpen[wkOpen.dataset.wkopen] = true; showWeekends(); return; }
-    const card = t.closest('.trip[data-j]');
-    if (card) selectTrip(card.dataset.j);
-  });
-  $('#view').addEventListener('keydown', (e) => {
-    const card = e.target.closest && e.target.closest('.trip[data-j]');
-    if (card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); selectTrip(card.dataset.j); }
+    if (wkOpen) { state.weekendOpen[wkOpen.dataset.wkopen] = true; loadWeekends(); return; }
   });
   $('#view').addEventListener('change', (e) => {
     const id = e.target.id;
     if (id === 'f-sort') state.sort = e.target.value;
-    else if (id === 'f-after') state.after = Number(e.target.value);
-    else if (id === 'f-before') state.before = Number(e.target.value);
+    else if (id === 'f-after' || id === 'f-before') {
+      state[id === 'f-after' ? 'after' : 'before'] = parseHhmm(e.target.value);
+      const clear = $(`[data-clear="${id}"]`);
+      if (clear) clear.hidden = !e.target.value;
+    }
     else if (id === 'f-nonight') state.noNight = e.target.checked;
-    else if (id === 'f-friafter') { state.friAfter = Number(e.target.value); persist(); showWeekends(); return; }
+    else if (id === 'f-friafter') {
+      const v = parseHhmm(e.target.value);
+      if (!v || v === state.friAfter) return;
+      state.friAfter = v;
+      persist();
+      loadWeekends();
+      return;
+    }
     else return;
     persist();
-    showTrips();
+    renderTrips();
   });
   $('#view').addEventListener('input', (e) => {
     if (e.target.id !== 'explore-filter') return;
